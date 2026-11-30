@@ -370,27 +370,55 @@ const appendPhones = (phones, isHcm) => {
     }
 };
 
-// ===== SINH HÀNG ĐỢI ROUND-ROBIN (trộn đều từ khóa) =====
+// ===== SINH HÀNG ĐỢI CÂN BẰNG 50/50 (1 HCM : 1 TỈNH) =====
 const buildQueue = (keywords, locations, state) => {
-    const byKw = {};
+    const hcmLocations = locations.filter(l => l.isHcm);
+    const provLocations = locations.filter(l => !l.isHcm);
+
+    // 1. Xây dựng hàng đợi round-robin cho riêng TP.HCM
+    const byKwHcm = {};
     for (const kw of keywords) {
-        byKw[kw] = locations
-            .map(item => ({
-                query: `${kw} ${item.loc}`,
-                isHcm: item.isHcm,
-            }))
+        byKwHcm[kw] = hcmLocations
+            .map(item => ({ query: `${kw} ${item.loc}`, isHcm: true }))
             .filter(item => !state.completed[item.query]);
     }
-    const queue = [];
-    let added = true;
-    while (added) {
-        added = false;
+    const hcmQueue = [];
+    let addedHcm = true;
+    while (addedHcm) {
+        addedHcm = false;
         for (const kw of keywords) {
-            if (byKw[kw].length > 0) {
-                queue.push(byKw[kw].shift());
-                added = true;
+            if (byKwHcm[kw].length > 0) {
+                hcmQueue.push(byKwHcm[kw].shift());
+                addedHcm = true;
             }
         }
+    }
+
+    // 2. Xây dựng hàng đợi round-robin cho riêng Tỉnh
+    const byKwProv = {};
+    for (const kw of keywords) {
+        byKwProv[kw] = provLocations
+            .map(item => ({ query: `${kw} ${item.loc}`, isHcm: false }))
+            .filter(item => !state.completed[item.query]);
+    }
+    const provQueue = [];
+    let addedProv = true;
+    while (addedProv) {
+        addedProv = false;
+        for (const kw of keywords) {
+            if (byKwProv[kw].length > 0) {
+                provQueue.push(byKwProv[kw].shift());
+                addedProv = true;
+            }
+        }
+    }
+
+    // 3. Đan xen chuẩn xác 50/50 (1 lượt TP.HCM : 1 lượt Tỉnh)
+    const queue = [];
+    let hIdx = 0, pIdx = 0;
+    while (hIdx < hcmQueue.length || pIdx < provQueue.length) {
+        if (hIdx < hcmQueue.length) queue.push(hcmQueue[hIdx++]);
+        if (pIdx < provQueue.length) queue.push(provQueue[pIdx++]);
     }
     return queue;
 };
