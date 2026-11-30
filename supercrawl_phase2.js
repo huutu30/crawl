@@ -641,3 +641,4 @@ const crawlQuery = async (page, queryItem, existingPhones, workerId) => {
         process.exit(1);
     }
 })();
+

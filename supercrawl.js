@@ -23,8 +23,8 @@ const OUTPUT_FILE = 'supercrawl.txt';
 const OUTPUT_FILE_HCM = 'supercrawl_hcm.txt';
 const OUTPUT_FILE_TINH = 'supercrawl_tinh.txt';
 const STATE_FILE = 'supercrawl_state.json';
-const CONCURRENCY = 6;           // 6 tab song song: điểm ngọt giữa tốc độ và độ bền chống block
-const CYCLE_QUERIES = 180;       // Đóng/khởi động lại toàn bộ Browser sau mỗi 180 truy vấn (~7-8 phút) để giải phóng 100% RAM rác
+const CONCURRENCY = 10;          // 10 tab song song: tốc độ tối ưu và chạy mát trên M1 16GB
+const CYCLE_QUERIES = 250;       // Đóng/khởi động lại toàn bộ Browser sau mỗi 250 truy vấn để giải phóng 100% RAM rác
 const PAGE_TIMEOUT_MS = 12000;   // 12s timeout mỗi truy vấn
 const TAB_RECYCLE_AFTER = 25;    // Tái tạo tab sau mỗi 25 truy vấn để dọn DOM cache
 const DELAY_MIN = 500;           // Delay tự nhiên 500ms
@@ -91,6 +91,21 @@ const KEYWORDS = [
     'nhà nghỉ', 'khách sạn mini', 'homestay',
     // May mặc & thời trang
     'tiệm may đo', 'xưởng may gia công', 'cửa hàng vải',
+    // Ẩm thực & đồ uống thịnh hành TP.HCM
+    'quán ốc', 'tiệm bánh mì', 'quán nướng', 'quán lẩu', 'quán chay',
+    'gà rán', 'cơm văn phòng', 'tiệm xôi', 'quán chè', 'tiệm trà chanh',
+    // Thể thao & Giải trí
+    'bida', 'billiards', 'phòng gym', 'yoga fitness', 'sân cầu lông',
+    'sân bóng đá mini',
+    // Chăm sóc sắc đẹp & sức khỏe chuyên sâu
+    'gội đầu dưỡng sinh', 'tiệm xăm tattoo', 'nối mi', 'chăm sóc da',
+    // Dịch vụ đời sống & sửa chữa tiện ích
+    'ép kính điện thoại', 'sửa điện thoại', 'cứu hộ xe máy', 'vá vỏ xe',
+    'giặt sấy tự động', 'may rèm cửa', 'làm bảng hiệu quảng cáo',
+    'hút hầm cầu', 'thông cống nghẹt', 'sửa khóa',
+    // Bán lẻ & Quà tặng
+    'cửa hàng hoa tươi', 'shop hoa', 'tiệm mắt kính',
+    'cửa hàng phụ kiện điện thoại', 'yến sào', 'cửa hàng nước hoa',
 ];
 
 // ===== ĐỊA BÀN MỤC TIÊU: TỪ ĐÀ NẴNG TRỞ VÔ MIỀN NAM & MIỀN TÂY =====
@@ -513,11 +528,11 @@ const crawlQuery = async (page, queryItem, existingPhones, workerId) => {
                     const container = getFeed();
                     if (container) {
                         let last = 0;
-                        for (let i = 0; i < 2; i++) {
+                        for (let i = 0; i < 4; i++) {
                             if (container.scrollHeight === last) break;
                             last = container.scrollHeight;
                             container.scrollTop = container.scrollHeight;
-                            await new Promise(r => setTimeout(r, 150));
+                            await new Promise(r => setTimeout(r, 180));
                         }
                     } else {
                         window.scrollBy(0, 800);
@@ -549,7 +564,7 @@ const crawlQuery = async (page, queryItem, existingPhones, workerId) => {
         if (allCandidates.length === 0) {
             try {
                 const cards = await page.$$('.Nv2PK');
-                const limit = Math.min(cards.length, 2);
+                const limit = Math.min(cards.length, 3);
                 for (let i = 0; i < limit; i++) {
                     await cards[i].click().catch(() => { });
                     await delay(200);
