@@ -529,6 +529,24 @@ const isBlockedPage = (url, content) => {
     );
 };
 
+// ===== TIỆN ÍCH CHỐNG TREO =====
+const withTimeout = (promise, ms, label = 'Timeout') => {
+    let timer;
+    return Promise.race([
+        promise,
+        new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error(label)), ms);
+        })
+    ]).finally(() => clearTimeout(timer));
+};
+
+const safeClosePage = async (page) => {
+    if (!page) return;
+    try {
+        await withTimeout(page.close().catch(() => { }), 2000, 'ClosePageTimeout');
+    } catch (e) { }
+};
+
 // ===== CÀO 1 TRUY VẤN =====
 const crawlQuery = async (page, queryItem, existingPhones, workerId) => {
     const { query, isHcm } = queryItem;
@@ -561,103 +579,102 @@ const crawlQuery = async (page, queryItem, existingPhones, workerId) => {
     page.on('response', onResponse);
 
     try {
-        await Promise.race([
-            (async () => {
-                await page.goto(searchUrl, { waitUntil: 'domcontentloaded', timeout: PAGE_TIMEOUT_MS });
+        const allCandidates = await withTimeout((async () => {
+            await page.goto(searchUrl, { waitUntil: 'domcontentloaded', timeout: PAGE_TIMEOUT_MS });
 
-                // Kiểm tra bị block / CAPTCHA
-                const currentUrl = page.url();
-                const bodyText = await page.evaluate(() => document.body.innerText || '').catch(() => '');
-                if (isBlockedPage(currentUrl, bodyText.toLowerCase())) {
-                    // Xóa cookie & cache theo dõi của Google
-                    try {
-                        const client = await page.target().createCDPSession();
-                        await client.send('Network.clearBrowserCookies');
-                        await client.send('Network.clearBrowserCache');
-                    } catch (e) { }
+            // Kiểm tra bị block / CAPTCHA
+            const currentUrl = page.url();
+            const bodyText = await page.evaluate(() => document.body.innerText || '').catch(() => '');
+            if (isBlockedPage(currentUrl, bodyText.toLowerCase())) {
+                try {
+                    const client = await page.target().createCDPSession();
+                    await client.send('Network.clearBrowserCookies');
+                    await client.send('Network.clearBrowserCache');
+                } catch (e) { }
 
-                    await notifyBlock(workerId);
-                    throw new Error('BLOCKED');
+                await notifyBlock(workerId);
+                throw new Error('BLOCKED');
+            }
+
+            // Chờ panel kết quả xuất hiện (rút ngắn còn 2.5s)
+            await page.waitForSelector('.Nv2PK, [role="main"]', { timeout: 2500 }).catch(() => { });
+
+            // Cuộn sâu tối đa 8 lần để tải nhiều kết quả (tự dừng sớm nếu chạm đáy)
+            await page.evaluate(async () => {
+                const getFeed = () => {
+                    const feed = document.querySelector('div[role="feed"]');
+                    if (feed) return feed;
+                    return Array.from(document.querySelectorAll('div')).find(d => {
+                        const s = window.getComputedStyle(d);
+                        return (s.overflowY === 'scroll' || s.overflowY === 'auto') &&
+                            d.scrollHeight > d.clientHeight;
+                    });
+                };
+                const container = getFeed();
+                if (container) {
+                    let last = 0;
+                    for (let i = 0; i < 8; i++) {
+                        if (container.scrollHeight === last) break;
+                        last = container.scrollHeight;
+                        container.scrollTop = container.scrollHeight;
+                        await new Promise(r => setTimeout(r, 180));
+                    }
+                } else {
+                    window.scrollBy(0, 800);
                 }
+            });
 
-                // Chờ panel kết quả xuất hiện (rút ngắn còn 2.5s)
-                await page.waitForSelector('.Nv2PK, [role="main"]', { timeout: 2500 }).catch(() => { });
+            await delay(200);
 
-                // Cuộn sâu tối đa 8 lần để tải nhiều kết quả (tự dừng sớm nếu chạm đáy)
-                await page.evaluate(async () => {
-                    const getFeed = () => {
-                        const feed = document.querySelector('div[role="feed"]');
-                        if (feed) return feed;
-                        return Array.from(document.querySelectorAll('div')).find(d => {
-                            const s = window.getComputedStyle(d);
-                            return (s.overflowY === 'scroll' || s.overflowY === 'auto') &&
-                                d.scrollHeight > d.clientHeight;
-                        });
-                    };
-                    const container = getFeed();
-                    if (container) {
-                        let last = 0;
-                        for (let i = 0; i < 8; i++) {
-                            if (container.scrollHeight === last) break;
-                            last = container.scrollHeight;
-                            container.scrollTop = container.scrollHeight;
-                            await new Promise(r => setTimeout(r, 180));
+            // Trích xuất từ DOM: tel: links + aria-label + innerText
+            const rawText = await page.evaluate(() => {
+                const text = document.body.innerText || '';
+                const telLinks = Array.from(document.querySelectorAll('a[href^="tel:"]'))
+                    .map(a => a.getAttribute('href').replace('tel:', ''));
+                const ariaPhones = Array.from(document.querySelectorAll('[aria-label*="0"], [aria-label*="+84"]'))
+                    .map(el => el.getAttribute('aria-label') || '');
+                return text + '\n' + telLinks.join('\n') + '\n' + ariaPhones.join('\n');
+            });
+
+            const combinedText = rawText + '\n' + xhrChunks.join('\n');
+            const candidates = [...new Set(
+                (combinedText.match(PHONE_REGEX_RAW) || []).map(normalizePhone).filter(Boolean)
+            )];
+
+            // Click DOM trực tiếp vào tối đa 4 thẻ chưa hiện SĐT trên list view (không bao giờ treo CDP)
+            try {
+                const missingIndices = await page.evaluate(() => {
+                    const regex = /(?:\+84|0)[\d\s.\-()]{8,15}\d/;
+                    const cards = Array.from(document.querySelectorAll('.Nv2PK'));
+                    const indices = [];
+                    for (let i = 0; i < cards.length && indices.length < 4; i++) {
+                        if (!regex.test(cards[i].innerText || '')) {
+                            indices.push(i);
                         }
-                    } else {
-                        window.scrollBy(0, 800);
                     }
-                });
+                    return indices;
+                }).catch(() => []);
 
-                await delay(200);
-            })(),
-            new Promise((_, reject) =>
-                setTimeout(() => reject(new Error('Timeout')), PAGE_TIMEOUT_MS)
-            )
-        ]);
-
-        // Trích xuất từ DOM: tel: links + aria-label + innerText
-        const rawText = await page.evaluate(() => {
-            const text = document.body.innerText || '';
-            const telLinks = Array.from(document.querySelectorAll('a[href^="tel:"]'))
-                .map(a => a.getAttribute('href').replace('tel:', ''));
-            const ariaPhones = Array.from(document.querySelectorAll('[aria-label*="0"], [aria-label*="+84"]'))
-                .map(el => el.getAttribute('aria-label') || '');
-            return text + '\n' + telLinks.join('\n') + '\n' + ariaPhones.join('\n');
-        });
-
-        const combinedText = rawText + '\n' + xhrChunks.join('\n');
-        let allCandidates = [...new Set(
-            (combinedText.match(PHONE_REGEX_RAW) || []).map(normalizePhone).filter(Boolean)
-        )];
-
-        // Click thông minh vào tối đa 4 thẻ chưa hiện SĐT trên list view để móc thêm số bị ẩn
-        try {
-            const missingIndices = await page.evaluate(() => {
-                const regex = /(?:\+84|0)[\d\s.\-()]{8,15}\d/;
-                const cards = Array.from(document.querySelectorAll('.Nv2PK'));
-                const indices = [];
-                for (let i = 0; i < cards.length && indices.length < 4; i++) {
-                    if (!regex.test(cards[i].innerText || '')) {
-                        indices.push(i);
-                    }
-                }
-                return indices;
-            }).catch(() => []);
-
-            if (missingIndices.length > 0) {
-                const cards = await page.$$('.Nv2PK');
                 for (const idx of missingIndices) {
-                    if (!cards[idx]) continue;
-                    await cards[idx].click().catch(() => { });
+                    const clicked = await page.evaluate((i) => {
+                        const card = document.querySelectorAll('.Nv2PK')[i];
+                        if (!card) return false;
+                        const link = card.querySelector('a.hfpxzc') || card;
+                        link.click();
+                        return true;
+                    }, idx).catch(() => false);
+                    if (!clicked) continue;
                     await delay(180);
                     const detailText = await page.evaluate(() => document.body.innerText || '').catch(() => '');
                     const detailPhones = (detailText.match(PHONE_REGEX_RAW) || []).map(normalizePhone).filter(Boolean);
                     for (const dp of detailPhones) {
-                        if (!allCandidates.includes(dp)) allCandidates.push(dp);
+                        if (!candidates.includes(dp)) candidates.push(dp);
                     }
                 }
-            }
-        } catch (clickErr) { }
+            } catch (clickErr) { }
+
+            return candidates;
+        })(), PAGE_TIMEOUT_MS + 4000, 'Timeout');
 
         const newPhones = [];
         for (const p of allCandidates) {
@@ -748,7 +765,7 @@ const crawlQuery = async (page, queryItem, existingPhones, workerId) => {
 
         // Worker: mỗi worker quản lý 1 tab trong suốt chu kỳ hiện tại
         const runWorker = async (workerId) => {
-            let page = await createPage(browser);
+            let page = await withTimeout(createPage(browser), 10000, 'CreatePageTimeout').catch(() => null);
             let handled = 0;
 
             while (true) {
@@ -758,12 +775,21 @@ const crawlQuery = async (page, queryItem, existingPhones, workerId) => {
                 const queryItem = getNext();
                 if (!queryItem) break;
 
+                if (!page) {
+                    page = await withTimeout(createPage(browser), 10000, 'CreatePageTimeout').catch(() => null);
+                    if (!page) {
+                        allQueries.push(queryItem);
+                        await delay(2000);
+                        continue;
+                    }
+                }
+
                 handled++;
 
                 // Tái tạo tab định kỳ để tránh rò rỉ bộ nhớ trong chu kỳ
                 if (handled > 1 && handled % TAB_RECYCLE_AFTER === 0) {
-                    try { await page.close(); } catch (e) { }
-                    page = await createPage(browser);
+                    await safeClosePage(page);
+                    page = await withTimeout(createPage(browser), 10000, 'CreatePageTimeout').catch(() => null);
                     console.log(`[T${workerId}] ♻️  Tái tạo tab sau ${handled} truy vấn`);
                 }
 
@@ -802,25 +828,25 @@ const crawlQuery = async (page, queryItem, existingPhones, workerId) => {
                     } else {
                         console.error(`[T${workerId}] ⚠️  Lỗi: ${msg.slice(0, 80)}`);
                     }
-                    try { await page.close(); } catch (e) { }
-                    page = await createPage(browser);
-                    await delay(1500);
+                    await safeClosePage(page);
+                    page = await withTimeout(createPage(browser), 10000, 'CreatePageTimeout').catch(() => null);
+                    await delay(1000);
                 }
             }
 
-            try { await page.close(); } catch (e) { }
+            await safeClosePage(page);
         };
 
         // Khởi động N workers song song, trễ nhẹ để tránh tất cả cùng khởi động 1 lúc
         const workers = [];
         for (let i = 1; i <= CONCURRENCY; i++) {
             workers.push(runWorker(i));
-            await delay(500);
+            await delay(300);
         }
 
         await Promise.all(workers);
 
-        try { await browser.close(); } catch (e) { }
+        try { await withTimeout(browser.close().catch(() => { }), 5000, 'CloseBrowserTimeout'); } catch (e) { }
 
         if (queryIndex < allQueries.length) {
             console.log(`\n♻️  [Chu kỳ ${cycleNumber}] Đã đóng Chrome, giải phóng 100% RAM rác. Tự động nghỉ 3s trước chu kỳ mới...\n`);
