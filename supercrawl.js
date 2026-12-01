@@ -25,7 +25,7 @@ const OUTPUT_FILE_TINH = 'supercrawl_tinh.txt';
 const STATE_FILE = 'supercrawl_state.json';
 const CONCURRENCY = 10;          // 10 tab song song: tốc độ tối ưu và chạy mát trên M1 16GB
 const CYCLE_QUERIES = 250;       // Đóng/khởi động lại toàn bộ Browser sau mỗi 250 truy vấn để giải phóng 100% RAM rác
-const PAGE_TIMEOUT_MS = 12000;   // 12s timeout mỗi truy vấn
+const PAGE_TIMEOUT_MS = 15000;   // 15s timeout mỗi truy vấn (đủ cho cuộn sâu 8 lần + click thẻ ẩn SĐT)
 const TAB_RECYCLE_AFTER = 25;    // Tái tạo tab sau mỗi 25 truy vấn để dọn DOM cache
 const DELAY_MIN = 500;           // Delay tự nhiên 500ms
 const DELAY_MAX = 900;           // Delay tối đa 900ms
@@ -106,6 +106,16 @@ const KEYWORDS = [
     // Bán lẻ & Quà tặng
     'cửa hàng hoa tươi', 'shop hoa', 'tiệm mắt kính',
     'cửa hàng phụ kiện điện thoại', 'yến sào', 'cửa hàng nước hoa',
+    // Ẩm thực ngách (bổ sung vét sâu)
+    'phở', 'hủ tiếu', 'bún đậu mắm tôm', 'bánh cuốn', 'bún thịt nướng',
+    'bánh canh', 'cơm gà', 'lẩu dê', 'cháo dinh dưỡng', 'tiệm bánh kem',
+    'trà đạo', 'bánh tráng trộn',
+    // Dịch vụ & bán lẻ ngách (bổ sung vét sâu)
+    'thay nhớt xe máy', 'vá vỏ lốp xe', 'sửa laptop', 'sửa máy tính',
+    'văn phòng phẩm', 'cửa hàng mẹ và bé', 'cửa hàng điện nước',
+    'tiệm cầm đồ', 'cho thuê xe máy', 'phòng trọ', 'căn hộ dịch vụ',
+    'thiết kế thi công nội thất', 'giặt thảm sofa', 'sửa máy lạnh',
+    'bảo dưỡng ô tô', 'phụ kiện thú cưng',
 ];
 
 // ===== ĐỊA BÀN MỤC TIÊU: TỪ ĐÀ NẴNG TRỞ VÔ MIỀN NAM & MIỀN TÂY =====
@@ -138,7 +148,15 @@ const LOCATIONS_HCM = [
     'Thị trấn Tân Túc Bình Chánh', 'Vĩnh Lộc A Bình Chánh', 'Vĩnh Lộc B Bình Chánh', 'Tân Kiên Bình Chánh', 'Tân Nhựt Bình Chánh', 'Bình Hưng Bình Chánh', 'Phong Phú Bình Chánh', 'Đa Phước Bình Chánh', 'An Phú Tây Bình Chánh', 'Hưng Long Bình Chánh', 'Quy Đức Bình Chánh', 'Tân Quý Tây Bình Chánh', 'Bình Chánh Bình Chánh', 'Lê Minh Xuân Bình Chánh', 'Phạm Văn Hai Bình Chánh', 'Quốc lộ 50 Bình Chánh', 'Quốc lộ 1A Bình Chánh', 'Đinh Đức Thiện Bình Chánh', 'Trần Văn Giàu Bình Chánh', 'Nguyễn Văn Linh Bình Chánh',
     'Thị trấn Củ Chi', 'Tân Phú Trung Củ Chi', 'Tân Thạnh Đông Củ Chi', 'Tân Thạnh Tây Củ Chi', 'Trung An Củ Chi', 'Phú Hòa Đông Củ Chi', 'Bình Mỹ Củ Chi', 'An Nhơn Tây Củ Chi', 'Nhuận Đức Củ Chi', 'Phạm Văn Cội Củ Chi', 'Thái Mỹ Củ Chi', 'Phước Vĩnh An Củ Chi', 'Phước Hiệp Củ Chi', 'Phước Thạnh Củ Chi', 'Tân Thông Hội Củ Chi', 'Trung Lập Hạ Củ Chi', 'Trung Lập Thượng Củ Chi', 'Phú Mỹ Hưng Củ Chi', 'An Phú Củ Chi', 'Tân An Hội Củ Chi', 'Tỉnh lộ 8 Củ Chi', 'Tỉnh lộ 15 Củ Chi', 'Tỉnh lộ 2 Củ Chi', 'Quốc lộ 22 Củ Chi',
     'Thị trấn Nhà Bè', 'Phước Kiển Nhà Bè', 'Phước Lộc Nhà Bè', 'Nhơn Đức Nhà Bè', 'Phú Xuân Nhà Bè', 'Long Thới Nhà Bè', 'Hiệp Phước Nhà Bè', 'Huỳnh Tấn Phát Nhà Bè', 'Nguyễn Hữu Thọ Nhà Bè', 'Lê Văn Lương Nhà Bè',
-    'Thị trấn Cần Thạnh Cần Giờ', 'Long Hòa Cần Giờ', 'Bình Khánh Cần Giờ', 'An Thới Đông Cần Giờ', 'Tam Thôn Hiệp Cần Giờ', 'Lý Nhơn Cần Giờ', 'Thạnh An Cần Giờ', 'Duyên Hải Cần Giờ', 'Rừng Sác Cần Giờ'
+    'Thị trấn Cần Thạnh Cần Giờ', 'Long Hòa Cần Giờ', 'Bình Khánh Cần Giờ', 'An Thới Đông Cần Giờ', 'Tam Thôn Hiệp Cần Giờ', 'Lý Nhơn Cần Giờ', 'Thạnh An Cần Giờ', 'Duyên Hải Cần Giờ', 'Rừng Sác Cần Giờ',
+    // Khu Công Nghiệp & Khu Chế Xuất TP.HCM
+    'KCN Tân Bình', 'KCN Vĩnh Lộc', 'KCN Tân Tạo', 'KCN Hiệp Phước', 'KCX Tân Thuận', 'KCX Linh Trung 1', 'KCX Linh Trung 2', 'Khu Công Nghệ Cao Quận 9', 'KCN Tây Bắc Củ Chi', 'KCN Đông Nam Củ Chi', 'KCN Lê Minh Xuân', 'KCN Phong Phú', 'KCN Cát Lái',
+    // Chợ lớn & Chợ đầu mối TP.HCM
+    'Chợ Bến Thành Quận 1', 'Chợ Tân Định Quận 1', 'Chợ Bình Tây Quận 6', 'Chợ An Đông Quận 5', 'Chợ Bà Chiểu Bình Thạnh', 'Chợ Thị Nghè Bình Thạnh', 'Chợ Hạnh Thông Tây Gò Vấp', 'Chợ Thủ Đức', 'Chợ Đầu Mối Thủ Đức', 'Chợ Đầu Mối Bình Điền', 'Chợ Đầu Mối Hóc Môn', 'Chợ Tân Bình', 'Chợ Phạm Văn Hai Tân Bình', 'Chợ Hoàng Hoa Thám Tân Bình', 'Chợ Phú Lâm Quận 6', 'Chợ Xóm Chiếu Quận 4', 'Chợ Vườn Chuối Quận 3', 'Chợ Gò Vấp',
+    // Khu dân cư & Đại đô thị (loại trừ các tòa không có hạ tầng FPT)
+    'Vinhomes Central Park Bình Thạnh', 'Vinhomes Grand Park Thủ Đức', 'Phú Mỹ Hưng Quận 7', 'Khu đô thị Sala Thủ Đức', 'Khu dân cư Trung Sơn Bình Chánh', 'Khu dân cư Him Lam Quận 7', 'Khu dân cư CityLand Gò Vấp', 'Sunrise City Quận 7', 'Khu dân cư Conic Bình Chánh', 'Khu dân cư Gia Hòa Thủ Đức',
+    // Trục đường thương mại sầm uất TP.HCM
+    'Nguyễn Trãi Quận 5', 'Nguyễn Trãi Quận 1', 'Sư Vạn Hạnh Quận 10', 'Ba Tháng Hai Quận 10', 'Nguyễn Tri Phương Quận 10', 'Nguyễn Đình Chiểu Quận 3', 'Hai Bà Trưng Quận 1', 'Lý Tự Trọng Quận 1', 'Lê Lợi Quận 1', 'Võ Văn Tần Quận 3', 'Điện Biên Phủ Bình Thạnh', 'Nguyễn Gia Trí Bình Thạnh', 'Phan Đăng Lưu Phú Nhuận', 'Trường Sa Phú Nhuận', 'Hoàng Sa Quận 1', 'Lê Quang Định Bình Thạnh', 'Nguyễn Văn Nghi Gò Vấp', 'Dương Quảng Hàm Gò Vấp', 'Phạm Văn Đồng Thủ Đức', 'Tô Ngọc Vân Thủ Đức', 'Nguyễn Xiển Thủ Đức', 'Tân Kỳ Tân Quý Tân Phú', 'Hòa Bình Tân Phú', 'Tỉnh Lộ 10 Bình Tân', 'Lê Văn Quới Bình Tân', 'Nguyễn Thị Tú Bình Tân', 'Phan Huy Ích Gò Vấp', 'Lê Trọng Tấn Tân Phú', 'Bùi Viện Quận 1', 'Pasteur Quận 1'
 ];
 
 const LOCATIONS_PROVINCES = [
@@ -519,6 +537,29 @@ const crawlQuery = async (page, queryItem, existingPhones, workerId) => {
         ? `https://www.google.com/maps/search/${encodeURIComponent(query)}/`
         : `https://maps.google.com/maps?q=${encodeURIComponent(query)}&hl=vi`;
 
+    // Hứng dữ liệu SĐT từ các gói tin XHR/API ngầm của Google Maps
+    const xhrChunks = [];
+    const onResponse = async (res) => {
+        try {
+            const url = res.url();
+            if (
+                url.includes('tbm=map') ||
+                url.includes('maps/preview/') ||
+                url.includes('maps/rpc/') ||
+                (url.includes('/search?') && url.includes('google.com'))
+            ) {
+                const status = res.status();
+                if (status >= 200 && status < 300) {
+                    const text = await res.text().catch(() => '');
+                    if (text && text.length < 2000000) {
+                        xhrChunks.push(text);
+                    }
+                }
+            }
+        } catch (e) { }
+    };
+    page.on('response', onResponse);
+
     try {
         await Promise.race([
             (async () => {
@@ -542,7 +583,7 @@ const crawlQuery = async (page, queryItem, existingPhones, workerId) => {
                 // Chờ panel kết quả xuất hiện (rút ngắn còn 2.5s)
                 await page.waitForSelector('.Nv2PK, [role="main"]', { timeout: 2500 }).catch(() => { });
 
-                // Cuộn 2 lần nhanh để tải thêm kết quả
+                // Cuộn sâu tối đa 8 lần để tải nhiều kết quả (tự dừng sớm nếu chạm đáy)
                 await page.evaluate(async () => {
                     const getFeed = () => {
                         const feed = document.querySelector('div[role="feed"]');
@@ -556,7 +597,7 @@ const crawlQuery = async (page, queryItem, existingPhones, workerId) => {
                     const container = getFeed();
                     if (container) {
                         let last = 0;
-                        for (let i = 0; i < 4; i++) {
+                        for (let i = 0; i < 8; i++) {
                             if (container.scrollHeight === last) break;
                             last = container.scrollHeight;
                             container.scrollTop = container.scrollHeight;
@@ -584,26 +625,39 @@ const crawlQuery = async (page, queryItem, existingPhones, workerId) => {
             return text + '\n' + telLinks.join('\n') + '\n' + ariaPhones.join('\n');
         });
 
+        const combinedText = rawText + '\n' + xhrChunks.join('\n');
         let allCandidates = [...new Set(
-            (rawText.match(PHONE_REGEX_RAW) || []).map(normalizePhone).filter(Boolean)
+            (combinedText.match(PHONE_REGEX_RAW) || []).map(normalizePhone).filter(Boolean)
         )];
 
-        // Nếu list view không có SĐT (Google Maps ẩn SĐT), click lướt nhanh tối đa 2 kết quả đầu (chỉ 200ms)
-        if (allCandidates.length === 0) {
-            try {
+        // Click thông minh vào tối đa 4 thẻ chưa hiện SĐT trên list view để móc thêm số bị ẩn
+        try {
+            const missingIndices = await page.evaluate(() => {
+                const regex = /(?:\+84|0)[\d\s.\-()]{8,15}\d/;
+                const cards = Array.from(document.querySelectorAll('.Nv2PK'));
+                const indices = [];
+                for (let i = 0; i < cards.length && indices.length < 4; i++) {
+                    if (!regex.test(cards[i].innerText || '')) {
+                        indices.push(i);
+                    }
+                }
+                return indices;
+            }).catch(() => []);
+
+            if (missingIndices.length > 0) {
                 const cards = await page.$$('.Nv2PK');
-                const limit = Math.min(cards.length, 3);
-                for (let i = 0; i < limit; i++) {
-                    await cards[i].click().catch(() => { });
-                    await delay(200);
+                for (const idx of missingIndices) {
+                    if (!cards[idx]) continue;
+                    await cards[idx].click().catch(() => { });
+                    await delay(180);
                     const detailText = await page.evaluate(() => document.body.innerText || '').catch(() => '');
                     const detailPhones = (detailText.match(PHONE_REGEX_RAW) || []).map(normalizePhone).filter(Boolean);
                     for (const dp of detailPhones) {
                         if (!allCandidates.includes(dp)) allCandidates.push(dp);
                     }
                 }
-            } catch (clickErr) { }
-        }
+            }
+        } catch (clickErr) { }
 
         const newPhones = [];
         for (const p of allCandidates) {
@@ -627,6 +681,8 @@ const crawlQuery = async (page, queryItem, existingPhones, workerId) => {
 
     } catch (err) {
         throw err;
+    } finally {
+        page.off('response', onResponse);
     }
 };
 
