@@ -307,6 +307,45 @@ const LOCATIONS = [
     ...LOCATIONS_PROVINCES.map(loc => ({ loc, isHcm: false }))
 ];
 
+// ===== LƯỚI TỌA ĐỘ GPS TP.HCM (GEO-GRID VÉT CẠN TỪNG HẺM) =====
+const GEO_GRID_KEYWORDS = [
+    'quán ăn', 'quán cafe', 'tạp hóa', 'tiệm cắt tóc', 'spa làm đẹp',
+    'phòng khám nha khoa', 'sửa xe máy', 'nhà thuốc tây', 'phòng trọ', 'bida',
+    'quán nhậu', 'cơm tấm', 'phở', 'hủ tiếu', 'tiệm nail',
+    'tiệm giặt ủi', 'sửa điện lạnh', 'gara ô tô', 'vật liệu xây dựng', 'cửa hàng điện thoại',
+    'shop quần áo', 'tiệm vàng', 'phòng khám thú y', 'cửa hàng hoa tươi', 'tiệm bánh mì',
+    'tiệm trà sữa', 'cửa hàng nhôm kính', 'in ấn photocopy', 'cửa hàng đồ gia dụng', 'cửa hàng mỹ phẩm',
+];
+
+const generateGeoGridHcm = () => {
+    const points = [];
+    // Phủ kín nội & ngoại thành sầm uất TP.HCM (bước nhảy ~1.3km)
+    for (let lat = 10.68; lat <= 10.90; lat += 0.012) {
+        for (let lng = 106.56; lng <= 106.82; lng += 0.012) {
+            points.push({
+                lat: lat.toFixed(4),
+                lng: lng.toFixed(4),
+            });
+        }
+    }
+    return points;
+};
+
+const GEO_GRID_POINTS_HCM = generateGeoGridHcm();
+
+// ===== NGUỒN ĐẺ SỐ MỚI MỖI NGÀY (HTTP FETCH SIÊU NHẸ, KHÔNG CẦN CHROME) =====
+const DAILY_BLACKLIST_PHONES = new Set([
+    '0909316890', // Tổng đài phongtro123
+    '0902657123',
+]);
+
+const DAILY_FEED_SOURCES = [
+    { name: 'PhongTro123-PhongTro-HCM', baseUrl: 'https://phongtro123.com/tinh-thanh/ho-chi-minh', pages: 15 },
+    { name: 'PhongTro123-CanHo-HCM', baseUrl: 'https://phongtro123.com/cho-thue-can-ho-ho-chi-minh', pages: 15 },
+    { name: 'PhongTro123-MatBang-HCM', baseUrl: 'https://phongtro123.com/cho-thue-mat-bang-ho-chi-minh', pages: 15 },
+    { name: 'BDS123-NhaDat-HCM', baseUrl: 'https://bds123.vn/nha-dat-ban-ho-chi-minh.html', pages: 10 },
+];
+
 // ===== TIỆN ÍCH =====
 const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -334,20 +373,68 @@ const loadExistingPhones = () => {
         if (
             targetFiles.includes(file) ||
             file.startsWith('data_khach_hang') ||
-            file.startsWith('supercrawl')
+            file.startsWith('supercrawl') ||
+            file === 'sdt_binh_tan.txt'
         ) {
             scanned++;
             try {
                 const data = fs.readFileSync(path.join(__dirname, file), 'utf-8');
                 const matches = data.match(/(?<!\d)(0[35789]\d{8})(?!\d)/g) || [];
                 matches.forEach(p => {
-                    if (phones.size < 200000) phones.add(p);
+                    if (phones.size < 1000000) phones.add(p);
                 });
             } catch (e) { /* bỏ qua file lỗi */ }
         }
     }
     console.log(`[Dedup] Đã quét ${scanned} file, nạp ${phones.size.toLocaleString()} SĐT vào danh sách chặn trùng.`);
     return phones;
+};
+
+// ===== CÀO NGUỒN TIN ĐĂNG MỚI MỖI NGÀY (HTTP FETCH SIÊU NHẸ) =====
+const crawlDailyFreshHcm = async (existingPhones) => {
+    console.log('🌐 [Daily Fresh HCM] Đang quét nhanh các sàn BĐS / Cho thuê TP.HCM...');
+    let totalDailyNew = 0;
+
+    for (const src of DAILY_FEED_SOURCES) {
+        let srcNew = 0;
+        for (let page = 1; page <= src.pages; page++) {
+            const url = page === 1
+                ? src.baseUrl
+                : `${src.baseUrl}${src.baseUrl.includes('?') ? '&' : '?'}page=${page}`;
+            try {
+                const res = await fetch(url, {
+                    headers: {
+                        'User-Agent': USER_AGENTS[Math.floor(Math.random() * USER_AGENTS.length)],
+                        'Accept-Language': 'vi-VN,vi;q=0.9',
+                    },
+                    signal: AbortSignal.timeout(8000),
+                });
+                if (!res.ok) break;
+                const html = await res.text();
+                const matches = html.match(/(?<!\d)(0[35789]\d{8})(?!\d)/g) || [];
+                const fresh = [];
+                for (const p of [...new Set(matches)]) {
+                    if (DAILY_BLACKLIST_PHONES.has(p)) continue;
+                    if (!existingPhones.has(p)) {
+                        existingPhones.add(p);
+                        fresh.push(p);
+                    }
+                }
+                if (fresh.length > 0) {
+                    appendPhones(fresh, true);
+                    srcNew += fresh.length;
+                    totalDailyNew += fresh.length;
+                }
+            } catch (e) {
+                break;
+            }
+            await delay(250);
+        }
+        console.log(`  ↳ [${src.name}] +${srcNew} SĐT mới [TP.HCM]`);
+    }
+
+    console.log(`✅ [Daily Fresh HCM] Hoàn tất: +${totalDailyNew.toLocaleString()} SĐT mới tinh từ nguồn tin đăng.\n`);
+    return totalDailyNew;
 };
 
 // ===== QUẢN LÝ TIẾN ĐỘ =====
@@ -370,7 +457,6 @@ const saveState = (state) => {
 };
 
 // ===== GHI SĐT RA FILE =====
-// ===== GHI SĐT RA FILE =====
 const appendPhones = (phones, isHcm) => {
     if (!phones.length) return;
     try {
@@ -388,50 +474,80 @@ const appendPhones = (phones, isHcm) => {
     }
 };
 
-// ===== SINH HÀNG ĐỢI CÂN BẰNG 50/50 (1 HCM : 1 TỈNH) =====
+// ===== SINH HÀNG ĐỢI: LƯỚI GEO-GRID TP.HCM (MẶC ĐỊNH) HOẶC TOÀN BỘ (--all) =====
+const INCLUDE_TRADITIONAL = process.argv.includes('--all');
+
 const buildQueue = (keywords, locations, state) => {
-    const hcmLocations = locations.filter(l => l.isHcm);
-    const provLocations = locations.filter(l => !l.isHcm);
-
-    // 1. Xây dựng hàng đợi round-robin cho riêng TP.HCM
-    const byKwHcm = {};
-    for (const kw of keywords) {
-        byKwHcm[kw] = hcmLocations
-            .map(item => ({ query: `${kw} ${item.loc}`, isHcm: true }))
-            .filter(item => !state.completed[item.query]);
-    }
     const hcmQueue = [];
-    let addedHcm = true;
-    while (addedHcm) {
-        addedHcm = false;
+    const provQueue = [];
+
+    if (INCLUDE_TRADITIONAL) {
+        const hcmLocations = locations.filter(l => l.isHcm);
+        const provLocations = locations.filter(l => !l.isHcm);
+
+        // 1. Hàng đợi địa bàn TP.HCM (phường/đường/KCN/chợ)
+        const byKwHcm = {};
         for (const kw of keywords) {
-            if (byKwHcm[kw].length > 0) {
-                hcmQueue.push(byKwHcm[kw].shift());
-                addedHcm = true;
+            byKwHcm[kw] = hcmLocations
+                .map(item => ({ query: `${kw} ${item.loc}`, isHcm: true }))
+                .filter(item => !state.completed[item.query]);
+        }
+        let addedHcm = true;
+        while (addedHcm) {
+            addedHcm = false;
+            for (const kw of keywords) {
+                if (byKwHcm[kw].length > 0) {
+                    hcmQueue.push(byKwHcm[kw].shift());
+                    addedHcm = true;
+                }
+            }
+        }
+
+        // 2. Hàng đợi Tỉnh
+        const byKwProv = {};
+        for (const kw of keywords) {
+            byKwProv[kw] = provLocations
+                .map(item => ({ query: `${kw} ${item.loc}`, isHcm: false }))
+                .filter(item => !state.completed[item.query]);
+        }
+        let addedProv = true;
+        while (addedProv) {
+            addedProv = false;
+            for (const kw of keywords) {
+                if (byKwProv[kw].length > 0) {
+                    provQueue.push(byKwProv[kw].shift());
+                    addedProv = true;
+                }
             }
         }
     }
 
-    // 2. Xây dựng hàng đợi round-robin cho riêng Tỉnh
-    const byKwProv = {};
-    for (const kw of keywords) {
-        byKwProv[kw] = provLocations
-            .map(item => ({ query: `${kw} ${item.loc}`, isHcm: false }))
+    // 1b. Hàng đợi Lưới Tọa Độ GPS TP.HCM (Geo-Grid vét cạn từng hẻm)
+    const byKwGeo = {};
+    for (const kw of GEO_GRID_KEYWORDS) {
+        byKwGeo[kw] = GEO_GRID_POINTS_HCM
+            .map(pt => ({
+                query: `geo:${kw}@${pt.lat},${pt.lng}`,
+                kw,
+                lat: pt.lat,
+                lng: pt.lng,
+                isHcm: true,
+                isGeo: true,
+            }))
             .filter(item => !state.completed[item.query]);
     }
-    const provQueue = [];
-    let addedProv = true;
-    while (addedProv) {
-        addedProv = false;
-        for (const kw of keywords) {
-            if (byKwProv[kw].length > 0) {
-                provQueue.push(byKwProv[kw].shift());
-                addedProv = true;
+    let addedGeo = true;
+    while (addedGeo) {
+        addedGeo = false;
+        for (const kw of GEO_GRID_KEYWORDS) {
+            if (byKwGeo[kw].length > 0) {
+                hcmQueue.push(byKwGeo[kw].shift());
+                addedGeo = true;
             }
         }
     }
 
-    // 3. Đan xen chuẩn xác 50/50 (1 lượt TP.HCM : 1 lượt Tỉnh)
+    // Đan xen chuẩn xác 50/50 nếu có Tỉnh, hoặc chạy 100% TP.HCM nếu chỉ có Geo-Grid
     const queue = [];
     let hIdx = 0, pIdx = 0;
     while (hIdx < hcmQueue.length || pIdx < provQueue.length) {
@@ -549,11 +665,13 @@ const safeClosePage = async (page) => {
 
 // ===== CÀO 1 TRUY VẤN =====
 const crawlQuery = async (page, queryItem, existingPhones, workerId) => {
-    const { query, isHcm } = queryItem;
-    // Luân phiên 2 endpoint Maps để phân tán tải
-    const searchUrl = Math.random() > 0.5
-        ? `https://www.google.com/maps/search/${encodeURIComponent(query)}/`
-        : `https://maps.google.com/maps?q=${encodeURIComponent(query)}&hl=vi`;
+    const { query, isHcm, isGeo, kw, lat, lng } = queryItem;
+    // Nếu là truy vấn Geo-Grid GPS thì ép Google Maps zoom vào đúng tọa độ @lat,lng,16z
+    const searchUrl = isGeo
+        ? `https://www.google.com/maps/search/${encodeURIComponent(kw)}/@${lat},${lng},16z?hl=vi`
+        : (Math.random() > 0.5
+            ? `https://www.google.com/maps/search/${encodeURIComponent(query)}/`
+            : `https://maps.google.com/maps?q=${encodeURIComponent(query)}&hl=vi`);
 
     // Hứng dữ liệu SĐT từ các gói tin XHR/API ngầm của Google Maps
     const xhrChunks = [];
@@ -716,22 +834,25 @@ const crawlQuery = async (page, queryItem, existingPhones, workerId) => {
     const existingPhones = loadExistingPhones();
     const state = loadState();
 
+    // Bước 1: Quét nhanh các nguồn tin đăng mới mỗi ngày tại TP.HCM (siêu nhẹ, không cần Chrome)
+    const dailyNew = await crawlDailyFreshHcm(existingPhones);
+
     const allQueries = buildQueue(KEYWORDS, LOCATIONS, state);
     const totalQueries = allQueries.length;
 
     if (totalQueries === 0) {
-        console.log('✅ Tất cả truy vấn đã hoàn thành. Xóa supercrawl_state.json để chạy lại từ đầu.');
+        console.log('✅ Tất cả truy vấn Google Maps đã hoàn thành. Xóa supercrawl_state.json để chạy lại từ đầu.');
         return;
     }
 
-    console.log(`[Cấu hình] ${KEYWORDS.length} từ khóa × ${LOCATIONS.length} địa bàn (${LOCATIONS_HCM.length} TP.HCM, ${LOCATIONS_PROVINCES.length} Tỉnh)`);
-    console.log(`[Queue] Còn ${totalQueries.toLocaleString()} truy vấn chưa xử lý`);
+    console.log(`[Cấu hình] ${KEYWORDS.length} từ khóa × ${LOCATIONS.length} địa bàn + ${GEO_GRID_KEYWORDS.length} từ khóa × ${GEO_GRID_POINTS_HCM.length} ô GPS TP.HCM`);
+    console.log(`[Queue] Còn ${totalQueries.toLocaleString()} truy vấn Google Maps chưa xử lý`);
     console.log(`[Cơ chế] Chạy ${CONCURRENCY} luồng song song | Chu kỳ tái tạo Browser mỗi ${CYCLE_QUERIES} truy vấn để xả 100% RAM`);
     console.log('');
 
     let queryIndex = 0;
-    let totalNew = 0;
-    let totalNewHcm = 0;
+    let totalNew = dailyNew;
+    let totalNewHcm = dailyNew;
     let totalNewTinh = 0;
     let cycleNumber = 0;
     const startTime = Date.now();
