@@ -307,8 +307,8 @@ const LOCATIONS = [
     ...LOCATIONS_PROVINCES.map(loc => ({ loc, isHcm: false }))
 ];
 
-// ===== LƯỚI TỌA ĐỘ GPS TP.HCM (GEO-GRID VÉT CẠN TỪNG HẺM) =====
-const GEO_GRID_KEYWORDS = [
+// ===== LƯỚI TỌA ĐỘ GPS MỞ RỘNG (MỤC 1, 2, 3) =====
+const GEO_GRID_CORE_KEYWORDS = [
     'quán ăn', 'quán cafe', 'tạp hóa', 'tiệm cắt tóc', 'spa làm đẹp',
     'phòng khám nha khoa', 'sửa xe máy', 'nhà thuốc tây', 'phòng trọ', 'bida',
     'quán nhậu', 'cơm tấm', 'phở', 'hủ tiếu', 'tiệm nail',
@@ -319,19 +319,72 @@ const GEO_GRID_KEYWORDS = [
 
 const generateGeoGridHcm = () => {
     const points = [];
-    // Phủ kín nội & ngoại thành sầm uất TP.HCM (bước nhảy ~1.3km)
+    // Mục 1: Lưới chính TP.HCM (bước nhảy 0.012° ~1.3km, zoom 16z)
     for (let lat = 10.68; lat <= 10.90; lat += 0.012) {
         for (let lng = 106.56; lng <= 106.82; lng += 0.012) {
-            points.push({
-                lat: lat.toFixed(4),
-                lng: lng.toFixed(4),
-            });
+            points.push({ lat: lat.toFixed(4), lng: lng.toFixed(4), zoom: '16z' });
+        }
+    }
+    return points;
+};
+
+const generateGeoGridDenseAndSuburbHcm = () => {
+    const points = [];
+    const seen = new Set(generateGeoGridHcm().map(p => `${p.lat},${p.lng}`));
+    // Mục 2a: Siết lưới trung tâm mật độ cao 0.006° (~650m, zoom 17z)
+    for (let lat = 10.740; lat <= 10.854; lat += 0.006) {
+        for (let lng = 106.620; lng <= 106.734; lng += 0.006) {
+            const k = `${lat.toFixed(4)},${lng.toFixed(4)}`;
+            if (!seen.has(k)) {
+                seen.add(k);
+                points.push({ lat: lat.toFixed(4), lng: lng.toFixed(4), zoom: '17z' });
+            }
+        }
+    }
+    // Mục 2b: Vùng ven Củ Chi (10.91..11.10, 106.42..106.62)
+    for (let lat = 10.91; lat <= 11.10; lat += 0.025) {
+        for (let lng = 106.42; lng <= 106.62; lng += 0.025) {
+            points.push({ lat: lat.toFixed(4), lng: lng.toFixed(4), zoom: '16z' });
+        }
+    }
+    // Mục 2c: Vùng ven Bình Chánh Tây/Nam & Nhà Bè Nam (10.60..10.675)
+    for (let lat = 10.60; lat <= 10.675; lat += 0.020) {
+        for (let lng = 106.52; lng <= 106.76; lng += 0.020) {
+            points.push({ lat: lat.toFixed(4), lng: lng.toFixed(4), zoom: '16z' });
+        }
+    }
+    return points;
+};
+
+const generateGeoGridProvinces = () => {
+    const zones = [
+        // Bình Dương (Thủ Dầu Một, Thuận An, Dĩ An)
+        { latMin: 10.88, latMax: 11.04, lngMin: 106.64, lngMax: 106.78, step: 0.018 },
+        // Đồng Nai (Biên Hòa)
+        { latMin: 10.90, latMax: 10.99, lngMin: 106.78, lngMax: 106.92, step: 0.018 },
+        // Đà Nẵng (Hải Châu, Thanh Khê, Sơn Trà, Liên Chiểu, Cẩm Lệ)
+        { latMin: 16.00, latMax: 16.10, lngMin: 108.14, lngMax: 108.25, step: 0.015 },
+        // Cần Thơ (Ninh Kiều, Cái Răng, Bình Thủy)
+        { latMin: 10.00, latMax: 10.08, lngMin: 105.72, lngMax: 105.81, step: 0.015 },
+        // Vũng Tàu
+        { latMin: 10.33, latMax: 10.42, lngMin: 107.06, lngMax: 107.14, step: 0.015 },
+        // Nha Trang
+        { latMin: 12.20, latMax: 12.29, lngMin: 109.15, lngMax: 109.22, step: 0.015 },
+    ];
+    const points = [];
+    for (const z of zones) {
+        for (let lat = z.latMin; lat <= z.latMax; lat += z.step) {
+            for (let lng = z.lngMin; lng <= z.lngMax; lng += z.step) {
+                points.push({ lat: lat.toFixed(4), lng: lng.toFixed(4), zoom: '16z' });
+            }
         }
     }
     return points;
 };
 
 const GEO_GRID_POINTS_HCM = generateGeoGridHcm();
+const GEO_GRID_EXTRA_HCM = generateGeoGridDenseAndSuburbHcm();
+const GEO_GRID_POINTS_PROVINCES = generateGeoGridProvinces();
 
 // ===== NGUỒN ĐẺ SỐ MỚI MỖI NGÀY (HTTP FETCH SIÊU NHẸ, KHÔNG CẦN CHROME) =====
 const DAILY_BLACKLIST_PHONES = new Set([
@@ -390,45 +443,46 @@ const loadExistingPhones = () => {
     return phones;
 };
 
-// ===== CÀO NGUỒN TIN ĐĂNG MỚI MỖI NGÀY (HTTP FETCH SIÊU NHẸ) =====
+// ===== CÀO NGUỒN TIN ĐĂNG MỚI MỖI NGÀY (HTTP FETCH SONG SONG SIÊU NHANH) =====
 const crawlDailyFreshHcm = async (existingPhones) => {
-    console.log('🌐 [Daily Fresh HCM] Đang quét nhanh các sàn BĐS / Cho thuê TP.HCM...');
+    console.log('🌐 [Daily Fresh HCM] Đang quét song song các sàn BĐS / Cho thuê TP.HCM...');
     let totalDailyNew = 0;
 
     for (const src of DAILY_FEED_SOURCES) {
         let srcNew = 0;
-        for (let page = 1; page <= src.pages; page++) {
-            const url = page === 1
-                ? src.baseUrl
-                : `${src.baseUrl}${src.baseUrl.includes('?') ? '&' : '?'}page=${page}`;
-            try {
-                const res = await fetch(url, {
-                    headers: {
-                        'User-Agent': USER_AGENTS[Math.floor(Math.random() * USER_AGENTS.length)],
-                        'Accept-Language': 'vi-VN,vi;q=0.9',
-                    },
-                    signal: AbortSignal.timeout(8000),
-                });
-                if (!res.ok) break;
-                const html = await res.text();
-                const matches = html.match(/(?<!\d)(0[35789]\d{8})(?!\d)/g) || [];
-                const fresh = [];
-                for (const p of [...new Set(matches)]) {
-                    if (DAILY_BLACKLIST_PHONES.has(p)) continue;
-                    if (!existingPhones.has(p)) {
-                        existingPhones.add(p);
-                        fresh.push(p);
+        const pageNums = Array.from({ length: src.pages }, (_, i) => i + 1);
+        for (let i = 0; i < pageNums.length; i += 5) {
+            const batch = pageNums.slice(i, i + 5);
+            await Promise.all(batch.map(async (page) => {
+                const url = page === 1
+                    ? src.baseUrl
+                    : `${src.baseUrl}${src.baseUrl.includes('?') ? '&' : '?'}page=${page}`;
+                try {
+                    const res = await fetch(url, {
+                        headers: {
+                            'User-Agent': USER_AGENTS[Math.floor(Math.random() * USER_AGENTS.length)],
+                            'Accept-Language': 'vi-VN,vi;q=0.9',
+                        },
+                        signal: AbortSignal.timeout(5000),
+                    });
+                    if (!res.ok) return;
+                    const html = await res.text();
+                    const matches = html.match(/(?<!\d)(0[35789]\d{8})(?!\d)/g) || [];
+                    const fresh = [];
+                    for (const p of [...new Set(matches)]) {
+                        if (DAILY_BLACKLIST_PHONES.has(p)) continue;
+                        if (!existingPhones.has(p)) {
+                            existingPhones.add(p);
+                            fresh.push(p);
+                        }
                     }
-                }
-                if (fresh.length > 0) {
-                    appendPhones(fresh, true);
-                    srcNew += fresh.length;
-                    totalDailyNew += fresh.length;
-                }
-            } catch (e) {
-                break;
-            }
-            await delay(250);
+                    if (fresh.length > 0) {
+                        appendPhones(fresh, true);
+                        srcNew += fresh.length;
+                        totalDailyNew += fresh.length;
+                    }
+                } catch (e) { }
+            }));
         }
         console.log(`  ↳ [${src.name}] +${srcNew} SĐT mới [TP.HCM]`);
     }
@@ -522,15 +576,16 @@ const buildQueue = (keywords, locations, state) => {
         }
     }
 
-    // 1b. Hàng đợi Lưới Tọa Độ GPS TP.HCM (Geo-Grid vét cạn từng hẻm)
+    // 1b. Mục 1: Toàn bộ 131 từ khóa trên Lưới Tọa Độ GPS TP.HCM (418 ô × 131 từ khóa)
     const byKwGeo = {};
-    for (const kw of GEO_GRID_KEYWORDS) {
+    for (const kw of keywords) {
         byKwGeo[kw] = GEO_GRID_POINTS_HCM
             .map(pt => ({
                 query: `geo:${kw}@${pt.lat},${pt.lng}`,
                 kw,
                 lat: pt.lat,
                 lng: pt.lng,
+                zoom: pt.zoom,
                 isHcm: true,
                 isGeo: true,
             }))
@@ -539,7 +594,7 @@ const buildQueue = (keywords, locations, state) => {
     let addedGeo = true;
     while (addedGeo) {
         addedGeo = false;
-        for (const kw of GEO_GRID_KEYWORDS) {
+        for (const kw of keywords) {
             if (byKwGeo[kw].length > 0) {
                 hcmQueue.push(byKwGeo[kw].shift());
                 addedGeo = true;
@@ -547,7 +602,59 @@ const buildQueue = (keywords, locations, state) => {
         }
     }
 
-    // Đan xen chuẩn xác 50/50 nếu có Tỉnh, hoặc chạy 100% TP.HCM nếu chỉ có Geo-Grid
+    // 1c. Mục 2: Lưới trung tâm mật độ cao (0.006°, zoom 17z) + Vùng ven (Củ Chi, Bình Chánh, Nhà Bè)
+    const byKwExtra = {};
+    for (const kw of GEO_GRID_CORE_KEYWORDS) {
+        byKwExtra[kw] = GEO_GRID_EXTRA_HCM
+            .map(pt => ({
+                query: `geo:${kw}@${pt.lat},${pt.lng}`,
+                kw,
+                lat: pt.lat,
+                lng: pt.lng,
+                zoom: pt.zoom,
+                isHcm: true,
+                isGeo: true,
+            }))
+            .filter(item => !state.completed[item.query]);
+    }
+    let addedExtra = true;
+    while (addedExtra) {
+        addedExtra = false;
+        for (const kw of GEO_GRID_CORE_KEYWORDS) {
+            if (byKwExtra[kw].length > 0) {
+                hcmQueue.push(byKwExtra[kw].shift());
+                addedExtra = true;
+            }
+        }
+    }
+
+    // 2b. Mục 3: Lưới Tọa Độ GPS cho các Tỉnh/Đô thị lớn (Bình Dương, Đồng Nai, Đà Nẵng, Cần Thơ, Vũng Tàu, Nha Trang)
+    const byKwProvGeo = {};
+    for (const kw of GEO_GRID_CORE_KEYWORDS) {
+        byKwProvGeo[kw] = GEO_GRID_POINTS_PROVINCES
+            .map(pt => ({
+                query: `geo:${kw}@${pt.lat},${pt.lng}`,
+                kw,
+                lat: pt.lat,
+                lng: pt.lng,
+                zoom: pt.zoom,
+                isHcm: false,
+                isGeo: true,
+            }))
+            .filter(item => !state.completed[item.query]);
+    }
+    let addedProvGeo = true;
+    while (addedProvGeo) {
+        addedProvGeo = false;
+        for (const kw of GEO_GRID_CORE_KEYWORDS) {
+            if (byKwProvGeo[kw].length > 0) {
+                provQueue.push(byKwProvGeo[kw].shift());
+                addedProvGeo = true;
+            }
+        }
+    }
+
+    // Đan xen chuẩn xác 50/50 (1 TP.HCM : 1 Tỉnh)
     const queue = [];
     let hIdx = 0, pIdx = 0;
     while (hIdx < hcmQueue.length || pIdx < provQueue.length) {
@@ -665,10 +772,10 @@ const safeClosePage = async (page) => {
 
 // ===== CÀO 1 TRUY VẤN =====
 const crawlQuery = async (page, queryItem, existingPhones, workerId) => {
-    const { query, isHcm, isGeo, kw, lat, lng } = queryItem;
-    // Nếu là truy vấn Geo-Grid GPS thì ép Google Maps zoom vào đúng tọa độ @lat,lng,16z
+    const { query, isHcm, isGeo, kw, lat, lng, zoom } = queryItem;
+    // Nếu là truy vấn Geo-Grid GPS thì ép Google Maps zoom vào đúng tọa độ @lat,lng,16z/17z
     const searchUrl = isGeo
-        ? `https://www.google.com/maps/search/${encodeURIComponent(kw)}/@${lat},${lng},16z?hl=vi`
+        ? `https://www.google.com/maps/search/${encodeURIComponent(kw)}/@${lat},${lng},${zoom || '16z'}?hl=vi`
         : (Math.random() > 0.5
             ? `https://www.google.com/maps/search/${encodeURIComponent(query)}/`
             : `https://maps.google.com/maps?q=${encodeURIComponent(query)}&hl=vi`);
@@ -845,7 +952,7 @@ const crawlQuery = async (page, queryItem, existingPhones, workerId) => {
         return;
     }
 
-    console.log(`[Cấu hình] ${KEYWORDS.length} từ khóa × ${LOCATIONS.length} địa bàn + ${GEO_GRID_KEYWORDS.length} từ khóa × ${GEO_GRID_POINTS_HCM.length} ô GPS TP.HCM`);
+    console.log(`[Cấu hình] Lưới GPS TP.HCM (${GEO_GRID_POINTS_HCM.length} ô × ${KEYWORDS.length} từ khóa + ${GEO_GRID_EXTRA_HCM.length} ô siết hẻm/vùng ven) & Tỉnh (${GEO_GRID_POINTS_PROVINCES.length} ô)`);
     console.log(`[Queue] Còn ${totalQueries.toLocaleString()} truy vấn Google Maps chưa xử lý`);
     console.log(`[Cơ chế] Chạy ${CONCURRENCY} luồng song song | Chu kỳ tái tạo Browser mỗi ${CYCLE_QUERIES} truy vấn để xả 100% RAM`);
     console.log('');
